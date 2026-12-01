@@ -25,12 +25,16 @@ Tests: `backend/tests/test_health.py`, `backend/tests/test_devices.py`, `backend
 
 ### device-management — iOS device detection and connection workflow
 
-Status: planned
+Status: in_progress
 
 Acceptance:
 - API lists connected iOS devices via usbmuxd
 - Frontend shows device list with status
 - User can select device for deployment
+
+Implementation: `backend/app/services/device_service.py`, `backend/app/api/devices.py`, `frontend/src/pages/Devices.tsx`, `frontend/src/api/client.ts`
+
+Tests: `backend/tests/test_devices.py`
 
 ### swiftpm-build — SwiftPM build orchestration workflow
 

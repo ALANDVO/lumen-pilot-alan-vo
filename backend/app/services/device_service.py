@@ -102,6 +102,15 @@ class DeviceService:
         are reconciled to DISCONNECTED so the device list reflects reality.
         """
         usb_devices = await self.scan_usb_devices()
+        if not usb_devices:
+            # No devices scanned; reconcile all CONNECTED devices to DISCONNECTED.
+            result = await self.db.execute(
+                select(Device).where(Device.status == DeviceStatus.CONNECTED)
+            )
+            for stale in result.scalars().all():
+                stale.status = DeviceStatus.DISCONNECTED
+            await self.db.commit()
+            return []
         seen_udids = {d["udid"] for d in usb_devices}
         synced = []
         for usb_device in usb_devices:
