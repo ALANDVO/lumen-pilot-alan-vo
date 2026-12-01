@@ -51,14 +51,21 @@
     {
       "id": "device-management",
       "title": "iOS device detection and connection workflow",
-      "status": "planned",
+      "status": "in_progress",
       "acceptance": [
         "API lists connected iOS devices via usbmuxd",
         "Frontend shows device list with status",
         "User can select device for deployment"
       ],
-      "implementation": [],
-      "tests": []
+      "implementation": [
+        "backend/app/services/device_service.py",
+        "backend/app/api/devices.py",
+        "frontend/src/pages/Devices.tsx",
+        "frontend/src/api/client.ts"
+      ],
+      "tests": [
+        "backend/tests/test_devices.py"
+      ]
     },
     {
       "id": "swiftpm-build",

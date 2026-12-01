@@ -116,3 +116,46 @@ async def test_sync_marks_stale_devices_disconnected(monkeypatch):
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sync_marks_all_devices_disconnected_when_no_scan(monkeypatch):
+    """When scan_usb_devices returns empty list, all CONNECTED devices
+    must be reconciled to DISCONNECTED."""
+    from app.services.device_service import DeviceService
+    from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from app.models import Base, DeviceStatus
+
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    try:
+        async with maker() as db:
+            service = DeviceService(db)
+            # Seed three devices as CONNECTED.
+            await service.upsert_device("UDID-A", "Phone A", "16.0", DeviceStatus.CONNECTED)
+            await service.upsert_device("UDID-B", "Phone B", "16.5", DeviceStatus.CONNECTED)
+            await service.upsert_device("UDID-C", "Phone C", "17.0", DeviceStatus.CONNECTED)
+
+            # Simulate no devices connected (empty scan).
+            async def fake_scan():
+                return []
+
+            monkeypatch.setattr(service, "scan_usb_devices", fake_scan)
+            await service.sync_devices()
+
+            for udid in ["UDID-A", "UDID-B", "UDID-C"]:
+                device = await service.get_device_by_udid(udid)
+                assert device.status == DeviceStatus.DISCONNECTED, \
+                    f"Device {udid} should be DISCONNECTED, got {device.status}"
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
