@@ -28,6 +28,7 @@ class DeviceSyncResponse(BaseModel):
 @router.get("/devices", response_model=DeviceListResponse)
 async def list_devices(db: AsyncSession = Depends(get_db)) -> DeviceListResponse:
     service = DeviceService(db)
+    await service.sync_devices()
     devices = await service.list_devices()
     return DeviceListResponse(
         devices=[
