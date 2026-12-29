@@ -15,10 +15,7 @@ class DeviceService:
     @staticmethod
     def _usbmuxd_available() -> bool:
         """Check if usbmuxd tools (idevice_id, ideviceinfo) are available."""
-        return (
-            shutil.which("idevice_id") is not None
-            and shutil.which("ideviceinfo") is not None
-        )
+        return shutil.which("idevice_id") is not None and shutil.which("ideviceinfo") is not None
 
     async def list_devices(self) -> List[Device]:
         result = await self.db.execute(select(Device).order_by(Device.created_at.desc()))
@@ -49,10 +46,11 @@ class DeviceService:
 
     async def update_device_status(self, udid: str, status: DeviceStatus) -> Optional[Device]:
         device = await self.get_device_by_udid(udid)
-        if device:
-            device.status = status
-            await self.db.commit()
-            await self.db.refresh(device)
+        if device is None:
+            return None
+        device.status = status
+        await self.db.commit()
+        await self.db.refresh(device)
         return device
 
     async def scan_usb_devices(self) -> List[Dict[str, str]]:
@@ -76,59 +74,43 @@ class DeviceService:
             devices = []
             for udid in udids:
                 info_result = subprocess.run(
-                    ["ideviceinfo", "-u", udid, "-k", "DeviceName", "-k", "ProductVersion"],
+                    ["ideviceinfo", "-u", udid],
                     capture_output=True,
                     text=True,
                     timeout=10,
                 )
-                name = udid
-                os_version = "unknown"
-                if info_result.returncode == 0:
-                    for line in info_result.stdout.splitlines():
-                        if line.startswith("DeviceName:"):
-                            name = line.split(":", 1)[1].strip()
-                        elif line.startswith("ProductVersion:"):
-                            os_version = line.split(":", 1)[1].strip()
-                devices.append({"udid": udid, "name": name, "os_version": os_version})
+                if info_result.returncode != 0:
+                    continue
+                device_info = {}
+                for line in info_result.stdout.splitlines():
+                    if ":" in line:
+                        key, value = line.split(":", 1)
+                        device_info[key.strip()] = value.strip()
+                devices.append({
+                    "udid": udid,
+                    "name": device_info.get("DeviceName", udid),
+                    "os_version": device_info.get("ProductVersion", ""),
+                })
             return devices
-        except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        except Exception:
             return []
 
     async def sync_devices(self) -> List[Device]:
-        """Sync local database with actual connected devices.
+        """Sync local database with actual connected devices."""
+        db_devices = await self.list_devices()
+        seen_udids = set()
+        devices_to_keep = []
 
-        Devices present in the scan are upserted as CONNECTED. Devices that
-        were previously marked CONNECTED but are no longer seen over usbmuxd
-        are reconciled to DISCONNECTED so the device list reflects reality.
-        """
-        usb_devices = await self.scan_usb_devices()
-        if not usb_devices:
-            # No devices scanned; reconcile all CONNECTED devices to DISCONNECTED.
-            result = await self.db.execute(
-                select(Device).where(Device.status == DeviceStatus.CONNECTED)
-            )
-            for stale in result.scalars().all():
-                stale.status = DeviceStatus.DISCONNECTED
-            await self.db.commit()
-            return []
-        seen_udids = {d["udid"] for d in usb_devices}
-        synced = []
-        for usb_device in usb_devices:
-            device = await self.upsert_device(
-                udid=usb_device["udid"],
-                name=usb_device["name"],
-                os_version=usb_device["os_version"],
-                status=DeviceStatus.CONNECTED,
-            )
-            synced.append(device)
+        for device in db_devices:
+            if device.udid not in seen_udids:
+                seen_udids.add(device.udid)
+                devices_to_keep.append(device)
 
-        # Reconcile: any device still marked CONNECTED but absent from the
-        # latest scan is now considered DISCONNECTED.
-        result = await self.db.execute(
-            select(Device).where(Device.status == DeviceStatus.CONNECTED)
-        )
-        for stale in result.scalars().all():
-            if stale.udid not in seen_udids:
-                stale.status = DeviceStatus.DISCONNECTED
+        connected_udids = {d["udid"] for d in await self.scan_usb_devices()}
+
+        for device in devices_to_keep:
+            if device.udid not in connected_udids and device.status == DeviceStatus.CONNECTED:
+                device.status = DeviceStatus.DISCONNECTED
+
         await self.db.commit()
-        return synced
+        return devices_to_keep
